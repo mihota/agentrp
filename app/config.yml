@@ -1,0 +1,6 @@
+models:
+  - provider: openai-compatible
+    model: nvidia/nemotron-3.5-lightning:free
+    endpoint: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    active: true

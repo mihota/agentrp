@@ -6,10 +6,11 @@ Specyfikacja opisuje konfigurację wielu dostawców i modeli w pliku YAML oraz w
 
 ## Plik konfiguracyjny
 
-- Domyślną lokalizacją pliku jest `~/.config/agentrp/config.yml`.
+- Domyślną lokalizacją pliku jest `app/config.yml`.
 - Plik zawiera listę konfiguracji w polu `models`. Każdy wpis opisuje kompletną parę dostawca–model, z którą agent może się połączyć.
 - Kolejność wpisów w pliku jest istotna dla wyboru konfiguracji aktywnej.
 - Plik jest parsowany jako YAML. Niepoprawny YAML, brak pola `models`, pusta lista, nieznane pola lub błędne typy wartości powodują czytelny błąd konfiguracji; agent nie wysyła żądania do modelu.
+- Plik konfiguracji jest stworzony z domyslnymi wartościami działającymi pod darmowy model OpenAI-compatible - OpenRouter z darmowym modelem nvidia/nemotron-3.5-lightning:free
 
 Przykład:
 

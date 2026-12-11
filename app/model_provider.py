@@ -1,0 +1,286 @@
+"""Load and validate model-provider configuration."""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+from urllib.parse import urlsplit
+
+import yaml
+
+
+DEFAULT_CONFIG_PATH: Final[Path] = Path(__file__).with_name("config.yml")
+_LOGGER = logging.getLogger(__name__)
+_MODEL_FIELDS: Final[frozenset[str]] = frozenset(
+    {"provider", "model", "active", "api_key_env", "endpoint", "parameters"}
+)
+_PARAMETER_FIELDS: Final[frozenset[str]] = frozenset(
+    {"temperature", "top_p", "max_tokens"}
+)
+_ENVIRONMENT_VARIABLE_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*"
+)
+
+
+class ModelConfigurationError(ValueError):
+    """Raised when model configuration is missing or invalid."""
+
+
+@dataclass(frozen=True)
+class ModelParameters:
+    """Common optional model parameters explicitly set by the user."""
+
+    temperature: float | None = None
+    top_p: float | None = None
+    max_tokens: int | None = None
+
+    def as_dict(self) -> dict[str, float | int]:
+        """Return only parameters explicitly present in the configuration."""
+        values: dict[str, float | int] = {}
+        if self.temperature is not None:
+            values["temperature"] = self.temperature
+        if self.top_p is not None:
+            values["top_p"] = self.top_p
+        if self.max_tokens is not None:
+            values["max_tokens"] = self.max_tokens
+        return values
+
+
+@dataclass(frozen=True)
+class ModelProviderConfig:
+    """A fully validated provider/model entry from the YAML file."""
+
+    provider: str
+    model: str
+    active: bool
+    api_key_env: str | None
+    endpoint: str | None
+    parameters: ModelParameters
+
+
+def load_model_config(path: str | Path = DEFAULT_CONFIG_PATH) -> ModelProviderConfig:
+    """Load the first active model entry, rejecting invalid configuration."""
+    config_path = Path(path)
+    try:
+        contents = config_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ModelConfigurationError(
+            f"Could not read model configuration at {config_path}: {exc}."
+        ) from exc
+
+    try:
+        document = yaml.safe_load(contents)
+    except yaml.YAMLError as exc:
+        raise ModelConfigurationError(
+            f"Invalid YAML in model configuration at {config_path}: {exc}."
+        ) from exc
+
+    if not isinstance(document, Mapping):
+        raise ModelConfigurationError("Model configuration must be a YAML object.")
+    _reject_unknown_fields(document, {"models"}, "configuration")
+
+    models_value = document.get("models")
+    if not isinstance(models_value, list) or not models_value:
+        raise ModelConfigurationError("'models' must be a non-empty list.")
+
+    models = [
+        _parse_model_entry(entry, index)
+        for index, entry in enumerate(models_value, start=1)
+    ]
+    active_indices = [index for index, model in enumerate(models) if model.active]
+    if not active_indices:
+        raise ModelConfigurationError("At least one model must have 'active: true'.")
+
+    selected_index = active_indices[0]
+    if len(active_indices) > 1:
+        later_active_count = len(active_indices) - 1
+        entry_word = "entry" if later_active_count == 1 else "entries"
+        _LOGGER.warning(
+            "Multiple model configurations are active; using the first "
+            "(entry %d) and ignoring %d later active %s.",
+            selected_index + 1,
+            later_active_count,
+            entry_word,
+        )
+    return models[selected_index]
+
+
+def _parse_model_entry(value: object, index: int) -> ModelProviderConfig:
+    label = f"models entry {index}"
+    if not isinstance(value, Mapping):
+        raise ModelConfigurationError(f"{label} must be an object.")
+    _reject_unknown_fields(value, _MODEL_FIELDS, label)
+
+    provider = _required_non_empty_string(value, "provider", label)
+    model = _required_non_empty_string(value, "model", label)
+    active = value.get("active")
+    if type(active) is not bool:
+        raise ModelConfigurationError(f"{label} field 'active' must be a boolean.")
+
+    api_key_env_value = value.get("api_key_env")
+    if "api_key_env" in value:
+        if (
+            not isinstance(api_key_env_value, str)
+            or _ENVIRONMENT_VARIABLE_PATTERN.fullmatch(api_key_env_value) is None
+        ):
+            raise ModelConfigurationError(
+                f"{label} field 'api_key_env' must be a valid environment variable name."
+            )
+    api_key_env = api_key_env_value
+
+    endpoint_value = value.get("endpoint")
+    if "endpoint" in value:
+        if not isinstance(endpoint_value, str) or not endpoint_value.strip():
+            raise ModelConfigurationError(
+                f"{label} field 'endpoint' must be a non-empty URL."
+            )
+        endpoint = endpoint_value.strip()
+        try:
+            parsed_endpoint = urlsplit(endpoint)
+            hostname = parsed_endpoint.hostname
+            port = parsed_endpoint.port
+        except ValueError as exc:
+            raise ModelConfigurationError(
+                f"{label} field 'endpoint' must be a valid HTTP(S) URL."
+            ) from exc
+        if (
+            parsed_endpoint.scheme not in {"http", "https"}
+            or not hostname
+            or (port is not None and not 1 <= port <= 65535)
+            or parsed_endpoint.username is not None
+            or parsed_endpoint.password is not None
+        ):
+            raise ModelConfigurationError(
+                f"{label} field 'endpoint' must be an HTTP(S) URL without embedded credentials."
+            )
+    else:
+        endpoint = None
+
+    parameters_value = value.get("parameters", {})
+    if not isinstance(parameters_value, Mapping):
+        raise ModelConfigurationError(f"{label} field 'parameters' must be an object.")
+    _reject_unknown_fields(parameters_value, _PARAMETER_FIELDS, f"{label} parameters")
+    parameters = _parse_parameters(parameters_value, label)
+
+    return ModelProviderConfig(
+        provider=provider,
+        model=model,
+        active=active,
+        api_key_env=api_key_env,
+        endpoint=endpoint,
+        parameters=parameters,
+    )
+
+
+def _parse_parameters(
+    values: Mapping[object, object],
+    label: str,
+) -> ModelParameters:
+    temperature_value = values.get("temperature")
+    temperature: float | None = None
+    if "temperature" in values:
+        if (
+            isinstance(temperature_value, bool)
+            or not isinstance(temperature_value, (int, float))
+        ):
+            raise ModelConfigurationError(
+                f"{label} parameter 'temperature' must be a finite non-negative number."
+            )
+        try:
+            temperature = float(temperature_value)
+        except OverflowError as exc:
+            raise ModelConfigurationError(
+                f"{label} parameter 'temperature' must be a finite non-negative number."
+            ) from exc
+        if not math.isfinite(temperature) or temperature < 0:
+            raise ModelConfigurationError(
+                f"{label} parameter 'temperature' must be a finite non-negative number."
+            )
+
+    top_p_value = values.get("top_p")
+    top_p: float | None = None
+    if "top_p" in values:
+        if (
+            isinstance(top_p_value, bool)
+            or not isinstance(top_p_value, (int, float))
+        ):
+            raise ModelConfigurationError(
+                f"{label} parameter 'top_p' must be greater than 0 and at most 1."
+            )
+        try:
+            top_p = float(top_p_value)
+        except OverflowError as exc:
+            raise ModelConfigurationError(
+                f"{label} parameter 'top_p' must be greater than 0 and at most 1."
+            ) from exc
+        if not math.isfinite(top_p) or not 0 < top_p <= 1:
+            raise ModelConfigurationError(
+                f"{label} parameter 'top_p' must be greater than 0 and at most 1."
+            )
+
+    max_tokens_value = values.get("max_tokens")
+    max_tokens: int | None = None
+    if "max_tokens" in values:
+        if type(max_tokens_value) is not int or max_tokens_value <= 0:
+            raise ModelConfigurationError(
+                f"{label} parameter 'max_tokens' must be a positive integer."
+            )
+        max_tokens = max_tokens_value
+
+    return ModelParameters(
+        temperature=temperature,
+        top_p=top_p,
+        max_tokens=max_tokens,
+    )
+
+
+def _required_non_empty_string(
+    values: Mapping[object, object],
+    field: str,
+    label: str,
+) -> str:
+    value = values.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise ModelConfigurationError(
+            f"{label} field '{field}' must be a non-empty string."
+        )
+    return value.strip()
+
+
+def _reject_unknown_fields(
+    values: Mapping[object, object],
+    allowed_fields: set[str] | frozenset[str],
+    label: str,
+) -> None:
+    unknown_fields = sorted(
+        (key for key in values if not isinstance(key, str) or key not in allowed_fields),
+        key=str,
+    )
+    if unknown_fields:
+        raise ModelConfigurationError(
+            f"{label} contains unknown field(s): "
+            f"{', '.join(str(field) for field in unknown_fields)}."
+        )
+
+
+def get_api_key(
+    config: ModelProviderConfig,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Resolve the configured secret without storing it in the YAML model."""
+    if config.api_key_env is None:
+        return None
+
+    environment = os.environ if environ is None else environ
+    api_key = environment.get(config.api_key_env)
+    if api_key is None or not api_key.strip():
+        raise ModelConfigurationError(
+            f"Environment variable '{config.api_key_env}' is required and must not be empty."
+        )
+    return api_key
