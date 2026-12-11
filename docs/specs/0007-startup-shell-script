@@ -1,0 +1,17 @@
+# 0007 — Launch Script
+
+## Cel
+Prosty skrypt uruchamiający w Bashu (np. `run.sh`), który przygotowuje środowisko `.venv` (jeśli jeszcze nie istnieje) i uruchamia aplikację bez modyfikowania bieżącego katalogu roboczego.
+
+## Wymagania
+- **Bieżący katalog roboczy:** skrypt nie zmienia katalogu roboczego (`cd`), działa w tym folderze, z którego został wywołany.
+- **Środowisko wirtualne (`.venv`):**
+  - Jeśli `.venv/bin/python` nie istnieje, skrypt tworzy `.venv` (`python3 -m venv .venv`) i instaluje zależności projektu (np. z `requirements.txt` lub `pyproject.toml`, jeśli plik istnieje).
+  - W razie błędu tworzenia `.venv` lub instalacji zależności kończy działanie z jasnym komunikatem i niezerowym kodem wyjścia.
+- **Uruchomienie aplikacji:**
+  - Uruchamia punkt wejścia przez `.venv/bin/python` i przekazuje wszystkie argumenty przekazane do skryptu (`"$@"`).
+  - Używa `exec`, aby proces Pythona zastąpił powłokę i poprawnie odbierał sygnały.
+- **Bezpieczeństwo i czystość:**
+  - Poprawne cytowanie ścieżek i argumentów (`"$VAR"`, `"$@"`), aby spacje nie psuły wywołań.
+  - Brak obsługi `.env` oraz brak wypisywania sekretów/zmiennych wrażliwych.
+  - Skrypt nie pozostawia plików tymczasowych ani nie modyfikuje śledzonych plików w repozytorium.
