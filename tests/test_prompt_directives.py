@@ -17,7 +17,8 @@ class PromptDirectivesLoaderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.project_root = Path(self.temporary_directory.name)
-        self.instructions = self.project_root / "AGENTS.md"
+        self.instructions = self.project_root / "app" / "AGENTS.md"
+        self.instructions.parent.mkdir()
         self.instructions.write_text("Project rules", encoding="utf-8")
         self.skill_directory = self.project_root / "skills" / "example"
         self.skill_directory.mkdir(parents=True)

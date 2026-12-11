@@ -17,8 +17,13 @@ class SessionPromptContextTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.project_root = Path(self.temporary_directory.name)
-        self.instructions = self.project_root / "AGENTS.md"
+        self.instructions = self.project_root / "app" / "AGENTS.md"
+        self.instructions.parent.mkdir()
         self.instructions.write_text("Project rules", encoding="utf-8")
+        (self.project_root / "AGENTS.md").write_text(
+            "Root rules",
+            encoding="utf-8",
+        )
         self.skill_directory = self.project_root / "skills" / "example"
         self.skill_directory.mkdir(parents=True)
         (self.skill_directory / "SKILL.md").write_text(
@@ -29,6 +34,13 @@ class SessionPromptContextTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
+
+    def test_project_instructions_are_loaded_from_app_directory(self) -> None:
+        prompt = self.session.prepare("task")
+
+        self.assertIsInstance(prompt, PreparedPrompt)
+        self.assertEqual(prompt.messages[1]["content"], "Project rules")
+        self.assertNotEqual(prompt.messages[1]["content"], "Root rules")
 
     def test_prompt_orders_directives_history_and_current_task(self) -> None:
         first_prompt = self.session.prepare("/skill-example first task")

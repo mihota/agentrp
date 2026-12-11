@@ -30,7 +30,9 @@ class AgentCLITests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.project_root = Path(self.temporary_directory.name)
-        (self.project_root / "AGENTS.md").write_text(
+        instructions = self.project_root / "app" / "AGENTS.md"
+        instructions.parent.mkdir()
+        instructions.write_text(
             "Project rules",
             encoding="utf-8",
         )
@@ -158,7 +160,7 @@ class AgentCLITests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "Done\n")
 
     def test_missing_project_instructions_prevents_model_request(self) -> None:
-        (self.project_root / "AGENTS.md").unlink()
+        (self.project_root / "app" / "AGENTS.md").unlink()
         client = SequenceModelClient([])
         cli = AgentCLI(
             project_root=self.project_root,

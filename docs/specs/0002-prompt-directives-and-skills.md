@@ -6,7 +6,7 @@ Specyfikacja opisuje dołączanie instrukcji projektu do promptu agenta oraz jaw
 
 ## Instrukcje projektu
 
-- Agent dołącza pełną treść głównego pliku `AGENTS.md` z katalogu głównego projektu do kontekstu pierwszego żądania każdej sesji.
+- Agent dołącza pełną treść głównego pliku `AGENTS.md` z katalogu app/ projektu do kontekstu pierwszego żądania każdej sesji.
 - Kolejne żądania tej samej sesji odwołują się do wcześniej dołączonego `AGENTS.md` i nie wklejają ponownie jego pełnej treści; zasady historii i odwołań opisuje [specyfikacja 0003](./0003-session-history-and-prompt-context.md).
 - Instrukcje te są kontekstem projektu; nie zastępują ani nie zmieniają instrukcji systemowych agenta ani bieżącej wiadomości użytkownika.
 - Jeśli plik nie istnieje lub nie można go odczytać, agent zgłasza błąd wprost i nie wysyła żądania z niepełnym kontekstem. Nie stosuje pustej treści jako cichego zamiennika.

@@ -50,7 +50,7 @@ class PromptDirectivesLoader:
         project_instructions = self._project_instructions
         if project_instructions is None:
             project_instructions = self._read_file(
-                self._project_root / "AGENTS.md",
+                self._project_root / "app" / "AGENTS.md",
                 "project instructions",
             )
 
