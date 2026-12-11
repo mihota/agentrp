@@ -64,6 +64,8 @@ def handle_model_response(
 
     Provider-specific parsing and normalization belong to the model adapter.
     """
+    if isinstance(response, TextResponse):
+        return response
     if not isinstance(response, Mapping):
         raise ToolCallError("Model response must be a structured object.")
 
