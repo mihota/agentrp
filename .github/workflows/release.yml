@@ -1,0 +1,21 @@
+name: Build Release Archive
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package runtime files
+        run: zip -r rpi-agent-release.zip app/ run.sh requirements.txt
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: rpi-agent-release.zip
+          generate_release_notes: true
