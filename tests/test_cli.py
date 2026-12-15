@@ -58,6 +58,29 @@ class AgentCLITests(unittest.TestCase):
         self.assertIn("\nHello\n", stdout.getvalue())
         self.assertEqual(len(cli.session.history.iterations), 1)
 
+    def test_invalid_utf8_input_reports_error_and_reprompts(self) -> None:
+        client = SequenceModelClient([TextResponse("Hello")])
+        stdin = io.TextIOWrapper(
+            io.BytesIO(b"bad:\xc5\nhello\n"),
+            encoding="utf-8",
+        )
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        cli = AgentCLI(
+            project_root=self.project_root,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            model_client=client,
+        )
+
+        self.assertEqual(cli.run(), 0)
+        self.assertIn("nie jest poprawnym UTF-8", stderr.getvalue())
+        self.assertIn("Wpisz prompt ponownie", stderr.getvalue())
+        self.assertIn("Hello\n", stdout.getvalue())
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(len(cli.session.history.iterations), 1)
+
     def test_model_info_and_prompt_are_printed_at_start_of_session(self) -> None:
         client = SequenceModelClient([TextResponse("Hello")])
         stdout = io.StringIO()

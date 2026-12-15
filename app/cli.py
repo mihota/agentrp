@@ -112,9 +112,24 @@ class AgentCLI:
             self.stdout.write("\n>> ")
             self.stdout.flush()
             try:
-                line = self.stdin.readline()
+                binary_stdin = getattr(self.stdin, "buffer", None)
+                raw_line = (
+                    binary_stdin.readline()
+                    if binary_stdin is not None
+                    else self.stdin.readline()
+                )
+                line = (
+                    raw_line.decode("utf-8")
+                    if isinstance(raw_line, bytes)
+                    else raw_line
+                )
             except (EOFError, KeyboardInterrupt):
                 return 0
+            except UnicodeDecodeError:
+                self._print_error(
+                    "Wejście nie jest poprawnym UTF-8. Wpisz prompt ponownie."
+                )
+                continue
             if line == "":
                 return 0
 
