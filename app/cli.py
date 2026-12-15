@@ -10,6 +10,7 @@ from typing import IO, Protocol
 
 from app.model_provider import (
     ModelConfigurationError,
+    ModelProviderConfig,
     load_model_config,
 )
 from app.openai_compatible import (
@@ -84,6 +85,11 @@ class AgentCLI:
             shell_executor if shell_executor is not None
             else ShellExecutor(cwd=self.project_root)
         )
+        self.model_config: ModelProviderConfig | None = None
+        if self.model_client is not None:
+            config = getattr(self.model_client, "config", None)
+            if isinstance(config, ModelProviderConfig):
+                self.model_config = config
         self.session = SessionPromptContext(
             self.project_root,
             system_instructions,
@@ -94,12 +100,17 @@ class AgentCLI:
         if self.model_client is None:
             try:
                 config = load_model_config(self.config_path)
+                self.model_config = config
                 self.model_client = create_model_client(config)
             except (ModelConfigurationError, ModelRequestError) as error:
                 self._print_error(str(error))
                 return 1
 
+        self._print_model_info()
+
         while True:
+            self.stdout.write("\n>> ")
+            self.stdout.flush()
             try:
                 line = self.stdin.readline()
             except (EOFError, KeyboardInterrupt):
@@ -110,6 +121,9 @@ class AgentCLI:
             user_message = line.rstrip("\r\n")
             if not user_message:
                 continue
+
+            self.stdout.write("\n")
+            self.stdout.flush()
 
             try:
                 prompt = self.session.prepare(user_message)
@@ -243,6 +257,15 @@ class AgentCLI:
     def _print_error(self, message: str) -> None:
         self.stderr.write(f"Błąd: {message}\n")
         self.stderr.flush()
+
+    def _print_model_info(self) -> None:
+        if self.model_config is None:
+            return
+        self.stdout.write(
+            f"Dostawca modelu: {self.model_config.provider}\n"
+            f"Model: {self.model_config.model}\n"
+        )
+        self.stdout.flush()
 
 
 def run_cli(

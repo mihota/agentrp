@@ -30,6 +30,9 @@ Ta specyfikacja określa zakres pierwszego działającego wydania agenta oraz mi
 
 ### Rozmowa, dyrektywy i narzędzia
 
+- rozmowa zaczyna się krótką informacją o wybranym bierzącym dostawcy modelu i samym modelu
+- po wypisaniu wstępnej informacji następuje znak zachęty w postaci ">>" gdzie użytkownik wpisuje prompt. ten sam znak zachęty jest wyświelay przed każdym oczekiwaniem na podanie zapytania ale sam znak nie jest doąłczany do promptu. 
+- przed każdym promptem i zaraz po nim wstawiana jest pusta linia żeby oddzielić treść pytania od odpowiedzi.
 - Użytkownik może prowadzić wieloetapową rozmowę z modelem w ramach bieżącej sesji.
 - Agent dołącza `AGENTS.md` i skille zgodnie ze specyfikacją 0002. Skill jest ładowany wyłącznie po jawnym poleceniu użytkownika.
 - Agent obsługuje odpowiedź tekstową modelu oraz ustrukturyzowane wywołanie narzędzia `run_shell`.

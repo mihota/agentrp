@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from app.cli import AgentCLI
+from app.model_provider import ModelParameters, ModelProviderConfig
 from app.prompt_context import PreparedPrompt
 from app.shell_executor import ShellExecutor, ShellResult
 from app.tool_calling import TextResponse
@@ -53,8 +54,35 @@ class AgentCLITests(unittest.TestCase):
         )
 
         self.assertEqual(cli.run(), 0)
-        self.assertEqual(stdout.getvalue(), "Hello\n")
+        self.assertIn("\n>> ", stdout.getvalue())
+        self.assertIn("\nHello\n", stdout.getvalue())
         self.assertEqual(len(cli.session.history.iterations), 1)
+
+    def test_model_info_and_prompt_are_printed_at_start_of_session(self) -> None:
+        client = SequenceModelClient([TextResponse("Hello")])
+        stdout = io.StringIO()
+        cli = AgentCLI(
+            project_root=self.project_root,
+            stdin=io.StringIO("hello\n"),
+            stdout=stdout,
+            stderr=io.StringIO(),
+            model_client=client,
+        )
+        cli.model_config = ModelProviderConfig(
+            provider="openai-compatible",
+            model="test-model",
+            active=True,
+            api_key_env=None,
+            endpoint=None,
+            parameters=ModelParameters(),
+        )
+
+        self.assertEqual(cli.run(), 0)
+        output = stdout.getvalue()
+        self.assertIn("Dostawca modelu: openai-compatible", output)
+        self.assertIn("Model: test-model", output)
+        self.assertIn("\n>> ", output)
+        self.assertIn("\nHello\n", output)
 
     def test_clear_is_handled_locally_without_model_request(self) -> None:
         client = SequenceModelClient([])
@@ -157,7 +185,7 @@ class AgentCLITests(unittest.TestCase):
         )
         self.assertEqual(tool_message["tool_call_id"], "call-2")
         self.assertIn("/workspace", tool_message["content"])
-        self.assertEqual(stdout.getvalue(), "Done\n")
+        self.assertIn("Done\n", stdout.getvalue())
 
     def test_missing_project_instructions_prevents_model_request(self) -> None:
         (self.project_root / "app" / "AGENTS.md").unlink()
