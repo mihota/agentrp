@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from app.model_provider import (
@@ -12,6 +14,8 @@ from app.model_provider import (
 from app.model_client import (
     DEFAULT_OLLAMA_ENDPOINT,
     ModelRequestError,
+    ModelRequestTimeout,
+    ModelConfigurationError,
     ModelProviderClient,
     create_model_client,
 )
@@ -72,6 +76,217 @@ class OpenAICompatibleClientTests(unittest.TestCase):
         self.assertEqual(payload["max_tokens"], 128)
         self.assertEqual(payload["tools"][0]["type"], "function")
         self.assertEqual(payload["tools"][0]["function"]["name"], "run_shell")
+
+    def test_configured_runtime_timeout_is_used_for_request(self) -> None:
+        config = ModelProviderConfig(
+            provider="openai-compatible",
+            model="test-model",
+            active=True,
+            api_key_env=None,
+            endpoint=None,
+            parameters=ModelParameters(),
+            model_timeout_seconds=12.5,
+        )
+        client = create_model_client(config, environ={})
+        response_body = {
+            "choices": [{"message": {"content": "ok", "role": "assistant"}}]
+        }
+        with patch(
+            "app.model_client.urlopen",
+            return_value=self.mock_api_response(response_body),
+        ) as urlopen_mock:
+            client.complete([])
+
+        self.assertEqual(urlopen_mock.call_args.kwargs["timeout"], 12.5)
+
+    def test_debug_logging_redacts_secrets_and_excludes_request_content(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "logs" / "debug.jsonl"
+            config = ModelProviderConfig(
+                provider="openai-compatible",
+                model="test-model",
+                active=True,
+                api_key_env=None,
+                endpoint=None,
+                parameters=ModelParameters(),
+                debug_logging=True,
+                debug_log_file=str(log_path),
+            )
+            client = ModelProviderClient(config, api_key="client-key-secret")
+            response_body = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "answer Bearer bearer-secret token: response-secret "
+                                "access_token=oauth-secret api_key=key-secret-xyz "
+                                "sk-1234567890"
+                            ),
+                            "role": "assistant",
+                        }
+                    }
+                ]
+            }
+            with patch(
+                "app.model_client.urlopen",
+                return_value=self.mock_api_response(response_body),
+            ):
+                client.complete(
+                    [{"role": "user", "content": "prompt-secret"}],
+                    tools=[
+                        {
+                            "name": "run_shell",
+                            "description": "command-secret",
+                            "parameters": {"type": "object"},
+                        }
+                    ],
+                )
+
+            log_contents = log_path.read_text(encoding="utf-8")
+            event = json.loads(log_contents)
+            self.assertEqual(event["provider"], "openai-compatible")
+            self.assertEqual(event["model"], "test-model")
+            self.assertEqual(event["stage"], "model_request")
+            self.assertEqual(event["response_type"], "text")
+            self.assertIn("Bearer [REDACTED]", event["excerpt"])
+            self.assertIn("token: [REDACTED]", event["excerpt"])
+            self.assertIn("access_token=[REDACTED]", event["excerpt"])
+            for secret in (
+                "bearer-secret",
+                "response-secret",
+                "oauth-secret",
+                "key-secret-xyz",
+                "1234567890",
+                "prompt-secret",
+                "command-secret",
+                "client-key-secret",
+            ):
+                self.assertNotIn(secret, log_contents)
+
+    def test_debug_log_rotates_and_limits_response_excerpt(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "debug.jsonl"
+            config = ModelProviderConfig(
+                provider="openai-compatible",
+                model="test-model",
+                active=True,
+                api_key_env=None,
+                endpoint=None,
+                parameters=ModelParameters(),
+                debug_logging=True,
+                debug_log_file=str(log_path),
+                debug_log_max_bytes=1200,
+                debug_log_backup_count=2,
+            )
+            client = ModelProviderClient(config)
+            response_body = {
+                "choices": [{"message": {"content": "x" * 600, "role": "assistant"}}]
+            }
+            with patch(
+                "app.model_client.urlopen",
+                return_value=self.mock_api_response(response_body),
+            ):
+                client.complete([])
+                client.complete([])
+
+            self.assertTrue(Path(f"{log_path}.1").exists())
+            current_event = json.loads(log_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(current_event["excerpt"]), 512)
+            self.assertEqual(log_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(Path(f"{log_path}.1").stat().st_mode & 0o777, 0o600)
+
+    def test_disabled_logging_does_not_create_log_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "debug.jsonl"
+            config = ModelProviderConfig(
+                provider="openai-compatible",
+                model="test-model",
+                active=True,
+                api_key_env=None,
+                endpoint=None,
+                parameters=ModelParameters(),
+                debug_log_file=str(log_path),
+            )
+            client = ModelProviderClient(config)
+            response_body = {
+                "choices": [{"message": {"content": "ok", "role": "assistant"}}]
+            }
+            with patch(
+                "app.model_client.urlopen",
+                return_value=self.mock_api_response(response_body),
+            ):
+                client.complete([])
+
+            self.assertFalse(log_path.exists())
+
+    def test_debug_log_failures_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "debug.jsonl"
+            config = ModelProviderConfig(
+                provider="openai-compatible",
+                model="test-model",
+                active=True,
+                api_key_env=None,
+                endpoint=None,
+                parameters=ModelParameters(),
+                debug_logging=True,
+                debug_log_file=str(log_path),
+            )
+            client = ModelProviderClient(config)
+            log_path.unlink()
+            log_path.mkdir()
+            response_body = {
+                "choices": [{"message": {"content": "ok", "role": "assistant"}}]
+            }
+            with patch(
+                "app.model_client.urlopen",
+                return_value=self.mock_api_response(response_body),
+            ):
+                with self.assertRaises(OSError):
+                    client.complete([])
+
+    def test_debug_log_rejects_single_entry_larger_than_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "debug.jsonl"
+            config = ModelProviderConfig(
+                provider="openai-compatible",
+                model="test-model",
+                active=True,
+                api_key_env=None,
+                endpoint=None,
+                parameters=ModelParameters(),
+                debug_logging=True,
+                debug_log_file=str(log_path),
+                debug_log_max_bytes=1,
+            )
+            client = ModelProviderClient(config)
+            response_body = {
+                "choices": [{"message": {"content": "ok", "role": "assistant"}}]
+            }
+            with patch(
+                "app.model_client.urlopen",
+                return_value=self.mock_api_response(response_body),
+            ):
+                with self.assertRaisesRegex(OSError, "maximum file size"):
+                    client.complete([])
+
+    def test_unavailable_debug_log_fails_client_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            blocker = Path(directory) / "not-a-directory"
+            blocker.write_text("block", encoding="utf-8")
+            config = ModelProviderConfig(
+                provider="openai-compatible",
+                model="test-model",
+                active=True,
+                api_key_env=None,
+                endpoint=None,
+                parameters=ModelParameters(),
+                debug_logging=True,
+                debug_log_file=str(blocker / "debug.jsonl"),
+            )
+
+            with self.assertRaisesRegex(ModelConfigurationError, "debug log"):
+                ModelProviderClient(config)
 
     def test_tool_call_response_is_normalized_to_internal_contract(self) -> None:
         response_body = {
@@ -161,7 +376,7 @@ class OpenAICompatibleClientTests(unittest.TestCase):
             "app.model_client.urlopen",
             side_effect=TimeoutError("timeout"),
         ):
-            with self.assertRaisesRegex(ModelRequestError, "Could not connect"):
+            with self.assertRaisesRegex(ModelRequestTimeout, "timed out"):
                 self.client.complete([])
 
     def test_unset_optional_parameters_are_not_sent(self) -> None:

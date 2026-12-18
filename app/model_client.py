@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Final, Literal, TypedDict
@@ -15,6 +17,7 @@ from app.model_provider import (
     ModelProviderConfig,
     get_api_key,
 )
+from app.debug_logging import ModelDebugLog
 from app.tool_calling import TextResponse
 
 
@@ -22,6 +25,15 @@ DEFAULT_OPENAI_ENDPOINT: Final[str] = "https://api.openai.com/v1"
 DEFAULT_OLLAMA_ENDPOINT: Final[str] = "http://localhost:11434"
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 60.0
 _OLLAMA_NUMERIC_PARAMETERS: Final[tuple[str, ...]] = ("temperature", "top_p")
+_BEARER_SECRET: Final[re.Pattern[str]] = re.compile(
+    r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"
+)
+_NAMED_SECRET: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(\b(?:password|[A-Za-z0-9_-]*token|api[_-]?key)\b\s*[\"']?\s*[:=]\s*[\"']?)([^\"',\s}\]]+)"
+)
+_API_KEY_SECRET: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:sk|rk|pk)[-_][A-Za-z0-9_-]{8,}\b"
+)
 
 
 class ToolCallResponse(TypedDict):
@@ -39,6 +51,27 @@ ModelResponse = TextResponse | ToolCallResponse
 class ModelRequestError(RuntimeError):
     """Raised when a provider request or its response is invalid."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        debug_excerpt: str | None = None,
+    ) -> None:
+        self.status_code = status_code
+        self.debug_excerpt = debug_excerpt
+        super().__init__(message)
+
+
+class ModelRequestTimeout(ModelRequestError):
+    """Raised when a model request exceeds its configured timeout."""
+
+    def __init__(self, timeout_seconds: float) -> None:
+        self.timeout_seconds = timeout_seconds
+        super().__init__(
+            f"Model request timed out after {timeout_seconds:g} seconds."
+        )
+
 
 class ModelProviderClient:
     """Send model requests using one shared transport and provider formatters."""
@@ -47,24 +80,42 @@ class ModelProviderClient:
         self,
         config: ModelProviderConfig,
         api_key: str | None = None,
-        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout_seconds: float | None = None,
     ) -> None:
         if config.provider not in {"openai-compatible", "ollama"}:
             raise ModelConfigurationError(
                 f"Unsupported model provider: {config.provider!r}."
             )
-        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        effective_timeout = (
+            config.model_timeout_seconds
+            if timeout_seconds is None
+            else timeout_seconds
+        )
+        if not math.isfinite(effective_timeout) or effective_timeout <= 0:
             raise ValueError("timeout_seconds must be a positive finite number.")
 
         self.config = config
         self.api_key = api_key
-        self.timeout_seconds = timeout_seconds
+        self.timeout_seconds = effective_timeout
         default_endpoint = (
             DEFAULT_OLLAMA_ENDPOINT
             if config.provider == "ollama"
             else DEFAULT_OPENAI_ENDPOINT
         )
         self.endpoint = (config.endpoint or default_endpoint).rstrip("/")
+        self._debug_log: ModelDebugLog | None = None
+        if config.debug_logging:
+            try:
+                self._debug_log = ModelDebugLog(
+                    config.debug_log_file,
+                    config.debug_log_max_bytes,
+                    config.debug_log_backup_count,
+                )
+            except OSError as exc:
+                raise ModelConfigurationError(
+                    f"Could not initialize debug log at "
+                    f"{config.debug_log_file}: {exc}."
+                ) from exc
 
     def complete(
         self,
@@ -72,6 +123,25 @@ class ModelProviderClient:
         tools: Sequence[Mapping[str, object]] | None = None,
     ) -> ModelResponse:
         """Return text or one normalized tool call from the configured provider."""
+        request_id = uuid.uuid4().hex
+        started = time.monotonic()
+        try:
+            response = self._complete_request(messages, tools)
+        except Exception as error:
+            self._write_debug_event(
+                request_id,
+                started,
+                error=error,
+            )
+            raise
+        self._write_debug_event(request_id, started, response=response)
+        return response
+
+    def _complete_request(
+        self,
+        messages: Sequence[Mapping[str, object]],
+        tools: Sequence[Mapping[str, object]] | None,
+    ) -> ModelResponse:
         payload, path = _format_request(self.config, messages, tools)
         try:
             request_body = json.dumps(payload).encode("utf-8")
@@ -92,24 +162,85 @@ class ModelProviderClient:
             return _normalize_ollama_response(_decode_ollama_response(response_body))
         return _normalize_openai_response(_decode_openai_response(response_body))
 
+    def _write_debug_event(
+        self,
+        request_id: str,
+        started: float,
+        *,
+        response: ModelResponse | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        if self._debug_log is None:
+            return
+        event: dict[str, object] = {
+            "request_id": request_id,
+            "stage": "model_request",
+            "provider": self.config.provider,
+            "model": self.config.model,
+            "duration_ms": round((time.monotonic() - started) * 1000, 3),
+        }
+        if error is not None:
+            event["outcome"] = "timeout" if isinstance(error, ModelRequestTimeout) else "error"
+            event["exception_type"] = type(error).__name__
+            event["http_status"] = getattr(error, "status_code", None)
+            excerpt = getattr(error, "debug_excerpt", None)
+            if excerpt is None:
+                excerpt = str(error)
+            if self.config.include_error_excerpt:
+                event["excerpt"] = _redact_excerpt(excerpt)
+        else:
+            event["outcome"] = "success"
+            response_type = "text" if isinstance(response, TextResponse) else "tool_call"
+            event["response_type"] = response_type
+            if (
+                response_type == "text"
+                and self.config.include_response_excerpt
+                and isinstance(response, TextResponse)
+            ):
+                event["excerpt"] = _redact_excerpt(response.text)
+        self._debug_log.write(event)
+
     def _send(self, request: Request) -> bytes:
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 return response.read()
         except HTTPError as exc:
+            try:
+                error_excerpt = exc.read(2048).decode("utf-8", errors="replace")
+            except OSError:
+                error_excerpt = None
             raise ModelRequestError(
-                f"Model provider returned HTTP {exc.code}."
+                f"Model provider returned HTTP {exc.code}.",
+                status_code=exc.code,
+                debug_excerpt=error_excerpt,
             ) from exc
-        except (URLError, TimeoutError, OSError) as exc:
+        except URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise ModelRequestTimeout(self.timeout_seconds) from exc
             raise ModelRequestError(
-                f"Could not connect to model provider: {exc}."
+                f"Could not connect to model provider: {exc}.",
+                debug_excerpt=str(exc.reason),
             ) from exc
+        except TimeoutError as exc:
+            raise ModelRequestTimeout(self.timeout_seconds) from exc
+        except OSError as exc:
+            raise ModelRequestError(
+                f"Could not connect to model provider: {exc}.",
+                debug_excerpt=str(exc),
+            ) from exc
+
+
+def _redact_excerpt(value: str) -> str:
+    redacted = _BEARER_SECRET.sub("Bearer [REDACTED]", value)
+    redacted = _NAMED_SECRET.sub(r"\1[REDACTED]", redacted)
+    redacted = _API_KEY_SECRET.sub("[REDACTED]", redacted)
+    return redacted[:512]
 
 
 def create_model_client(
     config: ModelProviderConfig,
     environ: Mapping[str, str] | None = None,
-    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: float | None = None,
 ) -> ModelProviderClient:
     """Create the configured provider client or fail without fallback."""
     if config.provider not in {"openai-compatible", "ollama"}:

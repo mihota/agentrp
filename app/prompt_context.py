@@ -42,9 +42,9 @@ class PromptContextBuilder:
         history: SessionHistory,
     ) -> tuple[PromptMessage, ...]:
         """Return system messages, prior iterations, then the current user task."""
-        messages: list[PromptMessage] = [
-            {"role": "system", "content": system_instructions}
-        ]
+        messages: list[PromptMessage] = []
+        if system_instructions.strip():
+            messages.append({"role": "system", "content": system_instructions})
         messages.extend(
             {"role": "system", "content": element.content}
             for element in directives.elements

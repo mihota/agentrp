@@ -42,6 +42,17 @@ class SessionPromptContextTests(unittest.TestCase):
         self.assertEqual(prompt.messages[1]["content"], "Project rules")
         self.assertNotEqual(prompt.messages[1]["content"], "Root rules")
 
+    def test_empty_system_instructions_do_not_add_an_empty_message(self) -> None:
+        session = SessionPromptContext(self.project_root, "")
+
+        prompt = session.prepare("task")
+
+        self.assertIsInstance(prompt, PreparedPrompt)
+        self.assertEqual(
+            [message["content"] for message in prompt.messages],
+            ["Project rules", "task"],
+        )
+
     def test_prompt_orders_directives_history_and_current_task(self) -> None:
         first_prompt = self.session.prepare("/skill-example first task")
         self.assertIsInstance(first_prompt, PreparedPrompt)

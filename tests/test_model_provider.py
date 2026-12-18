@@ -73,6 +73,51 @@ models:
         )
         self.assertIn("ignoring 1 later active entry", logs.output[0])
 
+        def test_runtime_model_timeout_is_loaded_and_validated(self) -> None:
+                config = self.load_yaml(
+                        """\
+runtime:
+    model_timeout_seconds: 12.5
+models:
+    - provider: openai-compatible
+        model: test
+        active: true
+"""
+                )
+
+                self.assertEqual(config.model_timeout_seconds, 12.5)
+                self.assertFalse(config.debug_logging)
+                self.assertEqual(config.debug_log_file, "~/.local/state/agentrp/agent-debug.log")
+                self.assertEqual(config.debug_log_max_bytes, 1048576)
+                self.assertEqual(config.debug_log_backup_count, 3)
+
+                for value in ("true", "0", "-1", ".nan", ".inf", "'invalid'"):
+                        contents = f"""\
+runtime:
+    model_timeout_seconds: {value}
+models:
+    - provider: openai-compatible
+        model: test
+        active: true
+"""
+                        with self.subTest(value=value), self.assertRaisesRegex(
+                                ModelConfigurationError, "model_timeout_seconds"
+                        ):
+                                self.load_yaml(contents)
+
+        def test_unknown_runtime_fields_are_rejected(self) -> None:
+                with self.assertRaisesRegex(ModelConfigurationError, "unknown field"):
+                        self.load_yaml(
+                                """\
+runtime:
+    retry: true
+models:
+    - provider: openai-compatible
+        model: test
+        active: true
+"""
+                        )
+
     def test_stream_and_think_must_be_boolean(self) -> None:
         invalid_parameters = (
             "stream: null",
@@ -168,6 +213,31 @@ models:
     endpoint: file:///tmp/api
 """
             )
+
+    def test_runtime_debug_and_rotation_values_are_validated(self) -> None:
+        invalid_runtime_settings = (
+            "debug_logging: 'false'",
+            "debug_log_file: ''",
+            "include_error_excerpt: 1",
+            "include_response_excerpt: null",
+            "debug_log_max_bytes: 0",
+            "debug_log_max_bytes: true",
+            "debug_log_backup_count: -1",
+            "retry_after_timeout: automatic",
+        )
+        for setting in invalid_runtime_settings:
+            contents = f"""\
+runtime:
+  {setting}
+models:
+  - provider: openai-compatible
+    model: test
+    active: true
+"""
+            with self.subTest(setting=setting), self.assertRaises(
+                ModelConfigurationError
+            ):
+                self.load_yaml(contents)
         with self.assertRaisesRegex(ModelConfigurationError, "valid HTTP\\(S\\) URL"):
             self.load_yaml(
                 """\

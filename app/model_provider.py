@@ -28,6 +28,18 @@ _PARAMETER_FIELDS: Final[frozenset[str]] = frozenset(
 _ENVIRONMENT_VARIABLE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"[A-Za-z_][A-Za-z0-9_]*"
 )
+_RUNTIME_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "model_timeout_seconds",
+        "debug_logging",
+        "debug_log_file",
+        "include_error_excerpt",
+        "include_response_excerpt",
+        "debug_log_max_bytes",
+        "debug_log_backup_count",
+        "retry_after_timeout",
+    }
+)
 
 
 class ModelConfigurationError(ValueError):
@@ -70,6 +82,14 @@ class ModelProviderConfig:
     api_key_env: str | None
     endpoint: str | None
     parameters: ModelParameters
+    model_timeout_seconds: float = 60.0
+    debug_logging: bool = False
+    debug_log_file: str = "~/.local/state/agentrp/agent-debug.log"
+    include_error_excerpt: bool = True
+    include_response_excerpt: bool = True
+    debug_log_max_bytes: int = 1048576
+    debug_log_backup_count: int = 3
+    retry_after_timeout: str = "manual"
 
 
 def load_model_config(path: str | Path = DEFAULT_CONFIG_PATH) -> ModelProviderConfig:
@@ -91,7 +111,56 @@ def load_model_config(path: str | Path = DEFAULT_CONFIG_PATH) -> ModelProviderCo
 
     if not isinstance(document, Mapping):
         raise ModelConfigurationError("Model configuration must be a YAML object.")
-    _reject_unknown_fields(document, {"models"}, "configuration")
+    _reject_unknown_fields(document, {"runtime", "models"}, "configuration")
+
+    runtime_value = document.get("runtime", {})
+    if not isinstance(runtime_value, Mapping):
+        raise ModelConfigurationError("'runtime' must be an object.")
+    _reject_unknown_fields(runtime_value, _RUNTIME_FIELDS, "runtime")
+    timeout_value = runtime_value.get("model_timeout_seconds", 60)
+    if (
+        isinstance(timeout_value, bool)
+        or not isinstance(timeout_value, (int, float))
+    ):
+        raise ModelConfigurationError(
+            "runtime field 'model_timeout_seconds' must be a positive finite number."
+        )
+    try:
+        model_timeout_seconds = float(timeout_value)
+    except OverflowError as exc:
+        raise ModelConfigurationError(
+            "runtime field 'model_timeout_seconds' must be a positive finite number."
+        ) from exc
+    if not math.isfinite(model_timeout_seconds) or model_timeout_seconds <= 0:
+        raise ModelConfigurationError(
+            "runtime field 'model_timeout_seconds' must be a positive finite number."
+        )
+
+    debug_logging = _runtime_boolean(runtime_value, "debug_logging", False)
+    include_error_excerpt = _runtime_boolean(
+        runtime_value, "include_error_excerpt", True
+    )
+    include_response_excerpt = _runtime_boolean(
+        runtime_value, "include_response_excerpt", True
+    )
+    debug_log_file_value = runtime_value.get(
+        "debug_log_file", "~/.local/state/agentrp/agent-debug.log"
+    )
+    if not isinstance(debug_log_file_value, str) or not debug_log_file_value.strip():
+        raise ModelConfigurationError(
+            "runtime field 'debug_log_file' must be a non-empty path."
+        )
+    debug_log_max_bytes = _runtime_positive_integer(
+        runtime_value, "debug_log_max_bytes", 1048576
+    )
+    debug_log_backup_count = _runtime_positive_integer(
+        runtime_value, "debug_log_backup_count", 3
+    )
+    retry_after_timeout = runtime_value.get("retry_after_timeout", "manual")
+    if retry_after_timeout != "manual":
+        raise ModelConfigurationError(
+            "runtime field 'retry_after_timeout' must be 'manual'."
+        )
 
     models_value = document.get("models")
     if not isinstance(models_value, list) or not models_value:
@@ -116,7 +185,47 @@ def load_model_config(path: str | Path = DEFAULT_CONFIG_PATH) -> ModelProviderCo
             later_active_count,
             entry_word,
         )
-    return models[selected_index]
+    selected_model = models[selected_index]
+    return ModelProviderConfig(
+        provider=selected_model.provider,
+        model=selected_model.model,
+        active=selected_model.active,
+        api_key_env=selected_model.api_key_env,
+        endpoint=selected_model.endpoint,
+        parameters=selected_model.parameters,
+        model_timeout_seconds=model_timeout_seconds,
+        debug_logging=debug_logging,
+        debug_log_file=debug_log_file_value.strip(),
+        include_error_excerpt=include_error_excerpt,
+        include_response_excerpt=include_response_excerpt,
+        debug_log_max_bytes=debug_log_max_bytes,
+        debug_log_backup_count=debug_log_backup_count,
+        retry_after_timeout=retry_after_timeout,
+    )
+
+
+def _runtime_boolean(
+    values: Mapping[object, object],
+    field: str,
+    default: bool,
+) -> bool:
+    value = values.get(field, default)
+    if type(value) is not bool:
+        raise ModelConfigurationError(f"runtime field '{field}' must be a boolean.")
+    return value
+
+
+def _runtime_positive_integer(
+    values: Mapping[object, object],
+    field: str,
+    default: int,
+) -> int:
+    value = values.get(field, default)
+    if type(value) is not int or value <= 0:
+        raise ModelConfigurationError(
+            f"runtime field '{field}' must be a positive integer."
+        )
+    return value
 
 
 def _parse_model_entry(value: object, index: int) -> ModelProviderConfig:

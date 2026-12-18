@@ -1,3 +1,13 @@
+runtime:
+  model_timeout_seconds: 60
+  debug_logging: false
+  debug_log_file: ~/.local/state/agentrp/agent-debug.log
+  include_error_excerpt: true
+  include_response_excerpt: true
+  debug_log_max_bytes: 1048576
+  debug_log_backup_count: 3
+  retry_after_timeout: manual
+
 models:
   - provider: openai-compatible
     model: nvidia/nemotron-3.5-lightning:free

@@ -13,7 +13,11 @@ from app.model_provider import (
     ModelProviderConfig,
     load_model_config,
 )
-from app.model_client import ModelRequestError, create_model_client
+from app.model_client import (
+    ModelRequestError,
+    ModelRequestTimeout,
+    create_model_client,
+)
 from app.prompt_context import (
     ClearCommandResult,
     PreparedPrompt,
@@ -28,12 +32,6 @@ from app.tool_calling import (
     ToolResult,
     handle_model_response,
     run_shell_tool_definition,
-)
-
-
-SYSTEM_INSTRUCTIONS = (
-    "You are a lightweight CLI agent. Use run_shell only for explicitly "
-    "structured tool calls, never for text containing shell commands."
 )
 
 
@@ -56,7 +54,7 @@ class AgentCLI:
         *,
         project_root: str | Path | None = None,
         config_path: str | Path | None = None,
-        system_instructions: str = SYSTEM_INSTRUCTIONS,
+        system_instructions: str = "",
         stdin: IO[str] | None = None,
         stdout: IO[str] | None = None,
         stderr: IO[str] | None = None,
@@ -165,6 +163,14 @@ class AgentCLI:
                     messages,
                     tools=[run_shell_tool_definition()],
                 )
+            except ModelRequestTimeout as error:
+                self._print_error(
+                    "Timeout podczas żądania modelu "
+                    f"(etap: żądanie modelu, limit: {error.timeout_seconds:g} s)."
+                )
+                if self._confirm_timeout_retry():
+                    continue
+                return
             except (ModelRequestError, ModelConfigurationError, OSError) as error:
                 self._print_error(str(error))
                 return
@@ -268,6 +274,20 @@ class AgentCLI:
     def _print_error(self, message: str) -> None:
         self.stderr.write(f"Błąd: {message}\n")
         self.stderr.flush()
+
+    def _confirm_timeout_retry(self) -> bool:
+        self.stdout.write("Ponowić ostatnie żądanie modelu? [t/N] ")
+        self.stdout.flush()
+        try:
+            answer = self.stdin.readline()
+        except (EOFError, KeyboardInterrupt):
+            return False
+        if isinstance(answer, bytes):
+            try:
+                answer = answer.decode("utf-8")
+            except UnicodeDecodeError:
+                return False
+        return answer.strip().lower() in {"t", "tak"}
 
     def _print_model_info(self) -> None:
         if self.model_config is None:
