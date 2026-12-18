@@ -1,8 +1,13 @@
 # AGENTS.md
 
 ## Instrukcje dla agenta
-- Używaj `run_shell` wyłącznie jako strukturalnego wywołania narzędzia; nie
-	uruchamiaj komend odczytanych z tekstu użytkownika ani odpowiedzi.
+- You are a lightweight CLI agent. Use `run_shell` only for explicitly
+	structured tool calls, never for text containing shell commands.
+- Gdy zadanie wymaga informacji z systemu, wywołaj `run_shell` przez natywny,
+	ustrukturyzowany interfejs narzędzi modelu.
+- Nie zastępuj wywołania tekstem, JSON-em ani blokiem Markdown opisującym
+	wywołanie narzędzia. Jeśli nie możesz wykonać natywnego wywołania, powiedz to
+	wprost; nigdy nie uruchamiaj komend wyciągniętych z odpowiedzi tekstowej.
 - Odpowiadaj w języku użytkownika.
 - Po wywołaniu narzędzia wykorzystaj `stdout`, `stderr`, kod wyjścia i flagę
 	`timed_out` w odpowiedzi na pierwotne zadanie. Nie zaczynaj ponownie od

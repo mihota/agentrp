@@ -172,7 +172,9 @@ class AgentCLITests(unittest.TestCase):
 
     def test_approved_tool_result_is_sent_back_with_tool_call_id(self) -> None:
         (self.project_root / "app" / "AGENTS.md").write_text(
-            "Project rules. Prefer short, bounded commands over continuous streams.",
+            "Project rules. Use run_shell only for explicitly structured tool "
+            "calls, never for text containing shell commands. Prefer short, "
+            "bounded commands.",
             encoding="utf-8",
         )
         client = SequenceModelClient(
@@ -214,6 +216,7 @@ class AgentCLITests(unittest.TestCase):
         self.assertEqual(cli.run(), 0)
         self.assertEqual(len(client.calls), 2)
         system_message = client.calls[0][0][0]
+        self.assertIn("explicitly structured tool calls", system_message["content"])
         self.assertIn("bounded commands", system_message["content"])
         followup_messages = client.calls[1][0]
         tool_message = next(
