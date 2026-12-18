@@ -71,7 +71,7 @@ class AgentCLI:
         self.config_path = (
             Path(config_path)
             if config_path is not None
-            else self.project_root / "app" / "config.yml"
+            else self.project_root / "config.yml"
         )
         self.stdin = stdin if stdin is not None else sys.stdin
         self.stdout = stdout if stdout is not None else sys.stdout

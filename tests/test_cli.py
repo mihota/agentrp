@@ -41,6 +41,11 @@ class AgentCLITests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
 
+    def test_default_config_path_is_outside_the_app_directory(self) -> None:
+        cli = AgentCLI(project_root=self.project_root)
+
+        self.assertEqual(cli.config_path, self.project_root / "config.yml")
+
     def test_text_response_is_printed_and_recorded_in_session(self) -> None:
         client = SequenceModelClient([TextResponse("Hello")])
         stdin = io.StringIO("hello\n")

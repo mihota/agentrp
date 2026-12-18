@@ -15,7 +15,9 @@ from urllib.parse import urlsplit
 import yaml
 
 
-DEFAULT_CONFIG_PATH: Final[Path] = Path(__file__).with_name("config.yml")
+DEFAULT_CONFIG_PATH: Final[Path] = (
+    Path(__file__).resolve().parents[1] / "config.yml"
+)
 _LOGGER = logging.getLogger(__name__)
 _MODEL_FIELDS: Final[frozenset[str]] = frozenset(
     {"provider", "model", "active", "api_key_env", "endpoint", "parameters"}

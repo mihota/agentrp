@@ -31,6 +31,10 @@ class ModelProviderConfigTests(unittest.TestCase):
         config = load_model_config()
 
         self.assertEqual(DEFAULT_CONFIG_PATH.name, "config.yml")
+        self.assertEqual(
+            DEFAULT_CONFIG_PATH.parent,
+            Path(__file__).resolve().parents[1],
+        )
         self.assertEqual(config.provider, "openai-compatible")
         self.assertEqual(config.model, "nvidia/nemotron-3.5-lightning:free")
         self.assertEqual(config.endpoint, "https://openrouter.ai/api/v1")
