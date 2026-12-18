@@ -21,7 +21,7 @@ _MODEL_FIELDS: Final[frozenset[str]] = frozenset(
     {"provider", "model", "active", "api_key_env", "endpoint", "parameters"}
 )
 _PARAMETER_FIELDS: Final[frozenset[str]] = frozenset(
-    {"temperature", "top_p", "max_tokens"}
+    {"temperature", "top_p", "max_tokens", "stream", "think"}
 )
 _ENVIRONMENT_VARIABLE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"[A-Za-z_][A-Za-z0-9_]*"
@@ -39,16 +39,22 @@ class ModelParameters:
     temperature: float | None = None
     top_p: float | None = None
     max_tokens: int | None = None
+    stream: bool | None = None
+    think: bool | None = None
 
-    def as_dict(self) -> dict[str, float | int]:
+    def as_dict(self) -> dict[str, float | int | bool]:
         """Return only parameters explicitly present in the configuration."""
-        values: dict[str, float | int] = {}
+        values: dict[str, float | int | bool] = {}
         if self.temperature is not None:
             values["temperature"] = self.temperature
         if self.top_p is not None:
             values["top_p"] = self.top_p
         if self.max_tokens is not None:
             values["max_tokens"] = self.max_tokens
+        if self.stream is not None:
+            values["stream"] = self.stream
+        if self.think is not None:
+            values["think"] = self.think
         return values
 
 
@@ -233,10 +239,30 @@ def _parse_parameters(
             )
         max_tokens = max_tokens_value
 
+    stream_value = values.get("stream")
+    stream: bool | None = None
+    if "stream" in values:
+        if type(stream_value) is not bool:
+            raise ModelConfigurationError(
+                f"{label} parameter 'stream' must be a boolean."
+            )
+        stream = stream_value
+
+    think_value = values.get("think")
+    think: bool | None = None
+    if "think" in values:
+        if type(think_value) is not bool:
+            raise ModelConfigurationError(
+                f"{label} parameter 'think' must be a boolean."
+            )
+        think = think_value
+
     return ModelParameters(
         temperature=temperature,
         top_p=top_p,
         max_tokens=max_tokens,
+        stream=stream,
+        think=think,
     )
 
 

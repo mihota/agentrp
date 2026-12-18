@@ -24,7 +24,7 @@ Ta specyfikacja określa zakres pierwszego działającego wydania agenta oraz mi
 
 - Konfiguracja jest przygotowywana przez użytkownika w pliku YAML przed uruchomieniem agenta. MVP nie zawiera kreatora konfiguracji.
 - Agent używa ścieżki konfiguracji i zasad wyboru modelu opisanych w specyfikacji 0004.
-- MVP implementuje jeden adapter zgodny z protokołem OpenAI, wskazywany przez `provider: openai-compatible`. Opcjonalny endpoint pozwala wskazać zgodny serwer API.
+- MVP implementuje adaptery `openai-compatible` i `ollama`. Pierwszy używa protokołu Chat Completions, a drugi natywnego API Ollama `/api/chat`.
 - Wpis wskazujący dostawcę bez adaptera dostępnego w MVP powoduje czytelny błąd. Agent nie przełącza się automatycznie na inny wpis.
 - Brak lub błąd konfiguracji, brak wymaganej zmiennej środowiskowej z kluczem API oraz błąd połączenia są zgłaszane jawnie; agent nie udaje powodzenia i nie wysyła żądania z niepełną konfiguracją.
 
@@ -44,7 +44,7 @@ Ta specyfikacja określa zakres pierwszego działającego wydania agenta oraz mi
 
 - Trwałe przechowywanie, wznawianie lub współdzielenie historii sesji.
 - Automatyczny wybór lub wyszukiwanie skilli.
-- Adaptery dla innych protokołów lub dostawców niż obsługiwany adapter OpenAI-compatible.
+- Adaptery dla protokołów i dostawców innych niż `openai-compatible` i `ollama`.
 - Równoległe wywołania narzędzi.
 - Automatyczne zatwierdzanie, ponawianie lub wykonywanie alternatywnych komend po odrzuceniu przez użytkownika.
 - Kreator konfiguracji i automatyczny fallback na inny model.
@@ -54,7 +54,7 @@ Ta specyfikacja określa zakres pierwszego działającego wydania agenta oraz mi
 MVP jest gotowe do wydania, gdy spełnia wszystkie poniższe warunki:
 
 1. Agent uruchamia się jako aplikacja konsolowa na Raspberry Pi i można go obsługiwać przez SSH.
-2. Poprawny plik YAML oraz prawidłowo skonfigurowane środowisko pozwalają wysłać wiadomość do adaptera OpenAI-compatible i wyświetlić odpowiedź modelu.
+2. Poprawny plik YAML oraz prawidłowo skonfigurowane środowisko pozwalają wysłać wiadomość do adaptera `openai-compatible` lub `ollama` i wyświetlić odpowiedź modelu.
 3. Brak lub błędna konfiguracja oraz brak wymaganego klucza API kończą się czytelnym błędem bez wysłania żądania do modelu.
 4. Historia jest dostępna w kolejnych iteracjach tej samej sesji, `/clear` ją usuwa, a nowe uruchomienie procesu nie odzyskuje wcześniejszej historii.
 5. `AGENTS.md` jest dołączany zgodnie ze specyfikacją 0002; jawnie wskazany skill jest ładowany, a brak pliku lub błędna nazwa są zgłaszane bez wysłania niepełnego promptu.

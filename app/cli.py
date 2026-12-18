@@ -13,11 +13,7 @@ from app.model_provider import (
     ModelProviderConfig,
     load_model_config,
 )
-from app.openai_compatible import (
-    ModelRequestError,
-    OpenAICompatibleClient,
-    create_model_client,
-)
+from app.model_client import ModelRequestError, create_model_client
 from app.prompt_context import (
     ClearCommandResult,
     PreparedPrompt,

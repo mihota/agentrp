@@ -4,7 +4,12 @@
 
 Dostawcę i model językowy konfiguruje się w pliku zamiast wiązać agenta z jednym dostawcą. Konfiguracja wskazuje dostawcę lub protokół API, model, opcjonalny adres endpointu oraz nazwę zmiennej środowiskowej zawierającej klucz API — dane potrzebne do połączenia i uwierzytelnienia.
 
-Agent udostępnia wspólny zestaw parametrów modeli: `temperature`, `top_p` i `max_tokens`. Adaptery dostawców tłumaczą te parametry na format API danego dostawcy. Jeśli dostawca lub model nie obsługuje jawnie skonfigurowanego parametru, agent zgłasza błąd zamiast go po cichu pomijać. Modele korzystające z innego protokołu API wymagają zgodnego adaptera.
+Agent udostępnia wspólny zestaw parametrów modeli: `temperature`, `top_p`,
+`max_tokens`, `stream` i `think`. Wspólny klient formatuje request przy użyciu
+funkcji właściwej dla skonfigurowanego dostawcy, zachowując wspólną obsługę
+transportu i błędów. Jeśli dostawca lub model nie obsługuje jawnie
+skonfigurowanego parametru, agent zgłasza błąd zamiast go po cichu pomijać.
+Modele korzystające z innego protokołu API wymagają zgodnego adaptera.
 
 ## Konsekwencje
 

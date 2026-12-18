@@ -4,10 +4,16 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.model_provider import ModelParameters, ModelProviderConfig
-from app.openai_compatible import (
+from app.model_provider import (
+    ModelConfigurationError,
+    ModelParameters,
+    ModelProviderConfig,
+)
+from app.model_client import (
+    DEFAULT_OLLAMA_ENDPOINT,
     ModelRequestError,
-    OpenAICompatibleClient,
+    ModelProviderClient,
+    create_model_client,
 )
 from app.tool_calling import TextResponse, run_shell_tool_definition
 
@@ -29,7 +35,7 @@ def provider_config() -> ModelProviderConfig:
 
 class OpenAICompatibleClientTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.client = OpenAICompatibleClient(
+        self.client = ModelProviderClient(
             provider_config(),
             api_key="test-key",
         )
@@ -45,7 +51,7 @@ class OpenAICompatibleClientTests(unittest.TestCase):
             "choices": [{"message": {"content": "Hello", "role": "assistant"}}]
         }
         with patch(
-            "app.openai_compatible.urlopen",
+            "app.model_client.urlopen",
             return_value=self.mock_api_response(response_body),
         ) as urlopen_mock:
             result = self.client.complete(
@@ -88,7 +94,7 @@ class OpenAICompatibleClientTests(unittest.TestCase):
             ]
         }
         with patch(
-            "app.openai_compatible.urlopen",
+            "app.model_client.urlopen",
             return_value=self.mock_api_response(response_body),
         ):
             result = self.client.complete([{"role": "user", "content": "Show cwd"}])
@@ -138,7 +144,7 @@ class OpenAICompatibleClientTests(unittest.TestCase):
         )
         for response_body in malformed_responses:
             with self.subTest(response=response_body), patch(
-                "app.openai_compatible.urlopen",
+                "app.model_client.urlopen",
                 return_value=self.mock_api_response(response_body),
             ), self.assertRaises(ModelRequestError):
                 self.client.complete([{"role": "user", "content": "test"}])
@@ -147,19 +153,19 @@ class OpenAICompatibleClientTests(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value = response
         response.read.return_value = b"not-json"
-        with patch("app.openai_compatible.urlopen", return_value=response):
+        with patch("app.model_client.urlopen", return_value=response):
             with self.assertRaisesRegex(ModelRequestError, "invalid JSON"):
                 self.client.complete([])
 
         with patch(
-            "app.openai_compatible.urlopen",
+            "app.model_client.urlopen",
             side_effect=TimeoutError("timeout"),
         ):
             with self.assertRaisesRegex(ModelRequestError, "Could not connect"):
                 self.client.complete([])
 
     def test_unset_optional_parameters_are_not_sent(self) -> None:
-        self.client = OpenAICompatibleClient(
+        self.client = ModelProviderClient(
             ModelProviderConfig(
                 provider="openai-compatible",
                 model="test-model",
@@ -173,7 +179,7 @@ class OpenAICompatibleClientTests(unittest.TestCase):
             "choices": [{"message": {"content": "ok", "role": "assistant"}}]
         }
         with patch(
-            "app.openai_compatible.urlopen",
+            "app.model_client.urlopen",
             return_value=self.mock_api_response(response_body),
         ) as urlopen_mock:
             self.client.complete([])
@@ -183,6 +189,180 @@ class OpenAICompatibleClientTests(unittest.TestCase):
         self.assertNotIn("top_p", payload)
         self.assertNotIn("max_tokens", payload)
         self.assertNotIn("Authorization", request.headers)
+
+    def test_ollama_request_uses_provider_specific_parameter_format(self) -> None:
+        config = ModelProviderConfig(
+            provider="ollama",
+            model="test-model",
+            active=True,
+            api_key_env=None,
+            endpoint=None,
+            parameters=ModelParameters(
+                temperature=0.2,
+                top_p=0.9,
+                max_tokens=128,
+                stream=False,
+                think=True,
+            ),
+        )
+        client = create_model_client(config, environ={})
+        response_body = {"message": {"content": "Hello"}}
+        with patch(
+            "app.model_client.urlopen",
+            return_value=self.mock_api_response(response_body),
+        ) as urlopen_mock:
+            result = client.complete(
+                [{"role": "user", "content": "Hi"}],
+                tools=[run_shell_tool_definition()],
+            )
+
+        request = urlopen_mock.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            f"{DEFAULT_OLLAMA_ENDPOINT}/api/chat",
+        )
+        payload = json.loads(request.data)
+        self.assertEqual(payload["stream"], False)
+        self.assertEqual(payload["think"], True)
+        self.assertNotIn("stream", payload["options"])
+        self.assertNotIn("think", payload["options"])
+        self.assertEqual(
+            payload["options"],
+            {"temperature": 0.2, "top_p": 0.9, "num_predict": 128},
+        )
+        self.assertEqual(payload["tools"][0]["function"]["name"], "run_shell")
+        self.assertEqual(result, TextResponse("Hello"))
+
+    def test_ollama_streamed_response_is_combined(self) -> None:
+        config = ModelProviderConfig(
+            provider="ollama",
+            model="test-model",
+            active=True,
+            api_key_env=None,
+            endpoint=None,
+            parameters=ModelParameters(stream=True),
+        )
+        client = create_model_client(config, environ={})
+        body = (
+            '{"message":{"content":"Hel"},"done":false}\n'
+            '{"message":{"content":"lo"},"done":true}\n'
+        ).encode()
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = body
+        with patch("app.model_client.urlopen", return_value=response):
+            result = client.complete([])
+
+        self.assertEqual(result, TextResponse("Hello"))
+
+    def test_ollama_tool_call_response_is_normalized(self) -> None:
+        config = ModelProviderConfig(
+            provider="ollama",
+            model="test-model",
+            active=True,
+            api_key_env=None,
+            endpoint=None,
+            parameters=ModelParameters(stream=False),
+        )
+        client = create_model_client(config, environ={})
+        response_body = {
+            "message": {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "function": {
+                            "name": "run_shell",
+                            "arguments": {"command": "pwd"},
+                        }
+                    }
+                ],
+            }
+        }
+        with patch(
+            "app.model_client.urlopen",
+            return_value=self.mock_api_response(response_body),
+        ):
+            result = client.complete(
+                [{"role": "user", "content": "Show cwd"}],
+                tools=[run_shell_tool_definition()],
+            )
+
+        self.assertEqual(result["type"], "tool_call")
+        self.assertEqual(result["name"], "run_shell")
+        self.assertEqual(result["arguments"], {"command": "pwd"})
+
+    def test_ollama_tool_history_is_formatted_for_native_api(self) -> None:
+        config = ModelProviderConfig(
+            provider="ollama",
+            model="test-model",
+            active=True,
+            api_key_env=None,
+            endpoint=None,
+            parameters=ModelParameters(stream=False),
+        )
+        client = create_model_client(config, environ={})
+        response_body = {"message": {"content": "done"}}
+        with patch(
+            "app.model_client.urlopen",
+            return_value=self.mock_api_response(response_body),
+        ) as urlopen_mock:
+            client.complete(
+                [
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {
+                                    "name": "run_shell",
+                                    "arguments": '{"command":"pwd"}',
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "role": "tool",
+                        "tool_call_id": "call_1",
+                        "content": "result",
+                    },
+                ]
+            )
+
+        payload = json.loads(urlopen_mock.call_args.args[0].data)
+        self.assertEqual(
+            payload["messages"],
+            [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "function": {
+                                "name": "run_shell",
+                                "arguments": {"command": "pwd"},
+                            }
+                        }
+                    ],
+                },
+                {"role": "tool", "content": "result"},
+            ],
+        )
+
+    def test_think_is_rejected_for_openai_compatible_provider(self) -> None:
+        config = ModelProviderConfig(
+            provider="openai-compatible",
+            model="test-model",
+            active=True,
+            api_key_env=None,
+            endpoint=None,
+            parameters=ModelParameters(think=True),
+        )
+        client = create_model_client(config, environ={})
+
+        with self.assertRaisesRegex(ModelConfigurationError, "think"):
+            client.complete([{"role": "user", "content": "Hi"}])
 
 
 if __name__ == "__main__":

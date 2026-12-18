@@ -11,7 +11,7 @@ from app.model_provider import (
     ModelProviderConfig,
     load_model_config,
 )
-from app.openai_compatible import create_model_client
+from app.model_client import create_model_client
 
 
 class ModelProviderConfigTests(unittest.TestCase):
@@ -47,6 +47,8 @@ models:
       temperature: 0.2
       top_p: 0.9
       max_tokens: 2048
+      stream: false
+      think: true
   - provider: openai-compatible
     model: second
     active: true
@@ -57,9 +59,36 @@ models:
         self.assertEqual(config.model, "first")
         self.assertEqual(
             config.parameters.as_dict(),
-            {"temperature": 0.2, "top_p": 0.9, "max_tokens": 2048},
+            {
+                "temperature": 0.2,
+                "top_p": 0.9,
+                "max_tokens": 2048,
+                "stream": False,
+                "think": True,
+            },
         )
         self.assertIn("ignoring 1 later active entry", logs.output[0])
+
+    def test_stream_and_think_must_be_boolean(self) -> None:
+        invalid_parameters = (
+            "stream: null",
+            "stream: 1",
+            "think: null",
+            "think: 'false'",
+        )
+        for invalid_parameter in invalid_parameters:
+            contents = f"""\
+models:
+  - provider: ollama
+    model: x
+    active: true
+    parameters:
+      {invalid_parameter}
+"""
+            with self.subTest(parameter=invalid_parameter), self.assertRaises(
+                ModelConfigurationError
+            ):
+                self.load_yaml(contents)
 
     def test_invalid_configuration_is_rejected(self) -> None:
         invalid_configurations = (

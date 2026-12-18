@@ -44,7 +44,16 @@ Każdy wpis `models` zawiera:
 - `parameters` — opcjonalne parametry wspólne:
   - `temperature` — liczba nieujemna;
   - `top_p` — liczba większa od 0 i nie większa niż 1;
-  - `max_tokens` — dodatnia liczba całkowita.
+  - `max_tokens` — dodatnia liczba całkowita;
+  - `think` — wartość logiczna;
+  - `stream` — wartość logiczna.
+
+Wspólny klient formatuje request zależnie od `provider`: dla `openai-compatible`
+używa formatu Chat Completions, a dla `ollama` natywnego `/api/chat`. W obu
+formatach `stream` jest na głównym poziomie requestu. W Ollama `think` również
+jest na głównym poziomie, a parametry numeryczne są umieszczane w `options`.
+`max_tokens` jest mapowane na natywne `num_predict`. Jawne ustawienie `think`
+dla `openai-compatible` powoduje błąd.
 
 Wartości kluczy API nie mogą być zapisywane w pliku YAML. W konfiguracji podaje się wyłącznie nazwę zmiennej środowiskowej. Jeśli wybrany wpis wymaga klucza, a wskazana zmienna nie jest ustawiona lub jest pusta, agent zgłasza błąd i nie wysyła żądania. Wpisy bez uwierzytelnienia nie wymagają `api_key_env`.
 
